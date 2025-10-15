@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { ChatMessage, type ChatMessageProps } from "@/components/ChatMessage";
 import { ChatInput } from "@/components/ChatInput";
 import { TaskCard, type TaskStatus } from "@/components/TaskCard";
@@ -7,21 +8,47 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Home, Sparkles } from "lucide-react";
 import { useLocation } from "wouter";
-
-interface Task {
-  id: string;
-  title: string;
-  status: TaskStatus;
-  description?: string;
-}
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import type { Message, Task } from "@shared/schema";
 
 export default function Chat() {
   const [, setLocation] = useLocation();
-  const [messages, setMessages] = useState<ChatMessageProps[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
   const [isListening, setIsListening] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const { data: messages = [], isLoading: messagesLoading } = useQuery<Message[]>({
+    queryKey: ["/api/messages"],
+  });
+
+  const { data: tasks = [] } = useQuery<Task[]>({
+    queryKey: ["/api/tasks"],
+    refetchInterval: 2000,
+  });
+
+  const sendMessageMutation = useMutation({
+    mutationFn: async (content: string) => {
+      return apiRequest("/api/messages", {
+        method: "POST",
+        body: JSON.stringify({ role: "user", content }),
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+    },
+  });
+
+  const executeTaskMutation = useMutation({
+    mutationFn: async (taskId: string) => {
+      return apiRequest(`/api/tasks/${taskId}/execute`, {
+        method: "POST",
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });
+    },
+  });
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -30,68 +57,55 @@ export default function Chat() {
   }, [messages, tasks]);
 
   const handleSendMessage = (content: string) => {
-    const userMessage: ChatMessageProps = {
-      role: "user",
-      content,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    };
+    sendMessageMutation.mutate(content);
+  };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setIsProcessing(true);
-
-    setTimeout(() => {
-      const taskId = Math.random().toString(36).substr(2, 9);
-      
-      if (content.toLowerCase().includes("youtube")) {
-        setTasks((prev) => [
-          ...prev,
-          {
-            id: taskId,
-            title: "Open YouTube",
-            status: "running",
-            description: "Opening YouTube in a new browser tab...",
-          },
-        ]);
-
-        setTimeout(() => {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === taskId ? { ...t, status: "completed" as TaskStatus } : t
-            )
-          );
-
-          const assistantMessage: ChatMessageProps = {
-            role: "assistant",
-            content: "I've opened YouTube for you. What would you like to do next?",
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          };
-          setMessages((prev) => [...prev, assistantMessage]);
-          setIsProcessing(false);
-        }, 2000);
-      } else {
-        const assistantMessage: ChatMessageProps = {
-          role: "assistant",
-          content: `I understand you want to: "${content}". In the full version, I'll be able to execute this task using AI-powered understanding.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
-        setIsProcessing(false);
-      }
-    }, 1000);
+  const handleExecuteTask = (taskId: string) => {
+    executeTaskMutation.mutate(taskId);
   };
 
   const handleVoiceToggle = () => {
     if (!isListening) {
       setIsListening(true);
       
-      setTimeout(() => {
+      if ("webkitSpeechRecognition" in window || "SpeechRecognition" in window) {
+        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+        
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.lang = "en-US";
+
+        recognition.onresult = (event: any) => {
+          const transcript = event.results[0][0].transcript;
+          handleSendMessage(transcript);
+        };
+
+        recognition.onerror = (event: any) => {
+          console.error("Speech recognition error:", event.error);
+          setIsListening(false);
+        };
+
+        recognition.onend = () => {
+          setIsListening(false);
+        };
+
+        recognition.start();
+      } else {
+        console.error("Speech recognition not supported");
         setIsListening(false);
-        handleSendMessage("Open YouTube and play some music");
-      }, 3000);
-    } else {
-      setIsListening(false);
+      }
     }
   };
+
+  const chatMessages: ChatMessageProps[] = messages.map((msg) => ({
+    role: msg.role as "user" | "assistant",
+    content: msg.content,
+    timestamp: new Date(msg.timestamp).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  }));
 
   return (
     <div className="h-screen flex flex-col">
@@ -118,7 +132,11 @@ export default function Chat() {
       <div className="flex-1 flex overflow-hidden">
         <ScrollArea className="flex-1">
           <div ref={scrollRef} className="max-w-4xl mx-auto px-4 py-6">
-            {messages.length === 0 ? (
+            {messagesLoading ? (
+              <div className="text-center py-12">
+                <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto" />
+              </div>
+            ) : chatMessages.length === 0 ? (
               <div className="text-center py-12">
                 <Sparkles className="h-12 w-12 text-primary mx-auto mb-4" />
                 <h2 className="text-2xl font-semibold mb-2" data-testid="text-welcome">
@@ -144,7 +162,7 @@ export default function Chat() {
               </div>
             ) : (
               <>
-                {messages.map((msg, i) => (
+                {chatMessages.map((msg, i) => (
                   <ChatMessage key={i} {...msg} />
                 ))}
                 
@@ -154,7 +172,17 @@ export default function Chat() {
                       Active Tasks
                     </h3>
                     {tasks.map((task) => (
-                      <TaskCard key={task.id} {...task} />
+                      <TaskCard
+                        key={task.id}
+                        title={task.title}
+                        status={task.status as TaskStatus}
+                        description={task.description || undefined}
+                        onExecute={
+                          task.status === "pending"
+                            ? () => handleExecuteTask(task.id)
+                            : undefined
+                        }
+                      />
                     ))}
                   </div>
                 )}
@@ -168,7 +196,8 @@ export default function Chat() {
         onSend={handleSendMessage}
         onVoiceToggle={handleVoiceToggle}
         isListening={isListening}
-        isProcessing={isProcessing}
+        isProcessing={sendMessageMutation.isPending}
+        disabled={sendMessageMutation.isPending}
       />
     </div>
   );
