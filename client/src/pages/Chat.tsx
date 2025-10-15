@@ -27,11 +27,7 @@ export default function Chat() {
 
   const sendMessageMutation = useMutation({
     mutationFn: async (content: string) => {
-      return apiRequest("/api/messages", {
-        method: "POST",
-        body: JSON.stringify({ role: "user", content }),
-        headers: { "Content-Type": "application/json" },
-      });
+      return apiRequest("POST", "/api/messages", { role: "user", content });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
@@ -41,9 +37,7 @@ export default function Chat() {
 
   const executeTaskMutation = useMutation({
     mutationFn: async (taskId: string) => {
-      return apiRequest(`/api/tasks/${taskId}/execute`, {
-        method: "POST",
-      });
+      return apiRequest("POST", `/api/tasks/${taskId}/execute`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/tasks"] });

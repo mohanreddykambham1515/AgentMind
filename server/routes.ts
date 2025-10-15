@@ -58,14 +58,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { id } = req.params;
       
-      await storage.updateTask(id, { status: "running" });
+      const task = await storage.updateTask(id, { status: "running" });
+      
+      if (!task) {
+        res.status(404).json({ error: "Task not found" });
+        return;
+      }
+      
+      res.json(task);
       
       setTimeout(async () => {
         await storage.updateTask(id, { status: "completed" });
       }, 2000);
-
-      const updatedTask = await storage.updateTask(id, { status: "running" });
-      res.json(updatedTask);
     } catch (error) {
       res.status(400).json({ error: "Failed to execute task" });
     }
