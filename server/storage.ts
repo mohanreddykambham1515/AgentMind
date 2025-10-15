@@ -1,37 +1,66 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { type Message, type InsertMessage, type Task, type InsertTask } from "@shared/schema";
 import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
-
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getMessages(): Promise<Message[]>;
+  createMessage(message: InsertMessage): Promise<Message>;
+  
+  getTasks(): Promise<Task[]>;
+  createTask(task: InsertTask): Promise<Task>;
+  updateTask(id: string, updates: Partial<InsertTask>): Promise<Task | undefined>;
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+  private messages: Map<string, Message>;
+  private tasks: Map<string, Task>;
 
   constructor() {
-    this.users = new Map();
+    this.messages = new Map();
+    this.tasks = new Map();
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
+  async getMessages(): Promise<Message[]> {
+    return Array.from(this.messages.values()).sort((a, b) => 
+      a.timestamp.getTime() - b.timestamp.getTime()
     );
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createMessage(insertMessage: InsertMessage): Promise<Message> {
     const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+    const message: Message = {
+      ...insertMessage,
+      id,
+      timestamp: new Date(),
+    };
+    this.messages.set(id, message);
+    return message;
+  }
+
+  async getTasks(): Promise<Task[]> {
+    return Array.from(this.tasks.values()).sort((a, b) => 
+      b.createdAt.getTime() - a.createdAt.getTime()
+    );
+  }
+
+  async createTask(insertTask: InsertTask): Promise<Task> {
+    const id = randomUUID();
+    const task: Task = {
+      ...insertTask,
+      description: insertTask.description ?? null,
+      id,
+      createdAt: new Date(),
+    };
+    this.tasks.set(id, task);
+    return task;
+  }
+
+  async updateTask(id: string, updates: Partial<InsertTask>): Promise<Task | undefined> {
+    const task = this.tasks.get(id);
+    if (!task) return undefined;
+
+    const updatedTask = { ...task, ...updates };
+    this.tasks.set(id, updatedTask);
+    return updatedTask;
   }
 }
 
